@@ -19,6 +19,7 @@ import {
   DEFAULT_BLEED_MM,
   fillAll,
   MAX_BLEED_MM,
+  paperSizeLabel,
   parseBleed,
 } from './sheetLayout';
 import { loadBleed, loadState, saveBleed } from './storage';
@@ -503,8 +504,8 @@ export function SheetPage() {
           <ol>
             <li>「最終確認の画像」で、写真の切り抜きと警告を確かめる。</li>
             <li>
-              PDF を開いて、用紙サイズ <b>はがき</b>、拡大縮小 <b>100%（実際のサイズ）</b>{' '}
-              で印刷する。「ページに合わせる」は切る。
+              PDF を開いて、用紙サイズ <b>{paper ? paperSizeLabel(paper.sheet) : 'はがき'}</b>
+              、拡大縮小 <b>100%（実際のサイズ）</b> で印刷する。「ページに合わせる」は切る。
             </li>
             <li>給紙位置・用紙の種類・フチありは、上の推奨設定に合わせる。</li>
           </ol>
@@ -625,6 +626,24 @@ export function SheetPage() {
                   </div>
                 );
               })}
+              {paper.holeMasks.map((h, i) => {
+                const W = paper.sheet.widthMm;
+                const H = paper.sheet.heightMm;
+                return (
+                  <div
+                    key={`hole-${i}`}
+                    className="hole-mask"
+                    style={{
+                      left: pct(h.xMm - h.radiusMm, W),
+                      top: pct(h.yMm - h.radiusMm, H),
+                      width: pct(2 * h.radiusMm, W),
+                      height: pct(2 * h.radiusMm, H),
+                    }}
+                  >
+                    <div style={{ inset: pct(h.radiusMm - h.holeRadiusMm, 2 * h.radiusMm) }} />
+                  </div>
+                );
+              })}
             </div>
             <input
               ref={slotInput}
@@ -640,6 +659,7 @@ export function SheetPage() {
             />
             <p className="note legend">
               点線: コマの輪郭（ハーフカット）。写真はその外側の塗り足しまで敷かれます。
+              {paper.holeMasks.length > 0 && '白い丸は綴じ穴の周りで、インクを乗せません。'}
             </p>
           </>
         ) : (

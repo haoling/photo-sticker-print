@@ -277,6 +277,18 @@ input:focus-visible {
 .sheet .cell:hover {
   background: rgb(37 99 235 / 0.12);
 }
+/* 綴じ穴の周りの白抜き。中の破線の円が穴そのもの */
+.sheet .hole-mask {
+  position: absolute;
+  border-radius: 50%;
+  background: #fff;
+  pointer-events: none;
+}
+.sheet .hole-mask > div {
+  position: absolute;
+  border: 1px dashed rgb(225 29 72 / 0.7);
+  border-radius: 50%;
+}
 .sheet .cell-clear {
   position: absolute;
   transform: translate(-100%, 0);

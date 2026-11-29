@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchPapers, printTestPage, type PaperSummary } from './api';
 import { PrintPanel } from './PrintPanel';
+import { paperSizeLabel } from './sheetLayout';
 import { loadState, saveState, type TestPrintState } from './storage';
 import { buildTestPrintUrl, DEFAULT_COLOR, OFFSET_LIMIT_MM, parseOffset } from './testPrintUrl';
 
@@ -202,10 +203,13 @@ export function TestPrintPage() {
           <summary>刷り方</summary>
           <ol>
             <li>
-              PDF を開いて、用紙サイズ <b>はがき</b>、拡大縮小 <b>100%（実際のサイズ）</b>{' '}
-              で印刷する。「ページに合わせる」は切る。
+              PDF を開いて、用紙サイズ <b>{paper ? paperSizeLabel(paper.sheet) : 'はがき'}</b>
+              、拡大縮小 <b>100%（実際のサイズ）</b> で印刷する。「ページに合わせる」は切る。
             </li>
             <li>刷った枠線を、台紙のハーフカット（コマの輪郭）と見比べる。</li>
+            {paper && paper.holeMasks.length > 0 && (
+              <li>刷った丸（綴じ穴の輪郭）を、用紙の穴と見比べる。</li>
+            )}
             <li>
               本来の位置より左にずれて出たら 横 を +、上にずれて出たら 縦 を +
               にして、もう一度刷る。

@@ -7,7 +7,7 @@ import { registerPhotoRoutes } from './photoRoutes.js';
 import { createImmichStorage, PrintImageLoader, type PhotoStorage } from './photos/index.js';
 import { registerPrintRoutes } from './printRoutes.js';
 import { registerSheetRoutes } from './sheetRoutes.js';
-import { computeCells, isPrintable, type Paper } from './papers/index.js';
+import { computeCells, computeHoleMasks, isPrintable, type Paper } from './papers/index.js';
 import {
   buildTestPrintSvg,
   DEFAULT_LINE_COLOR,
@@ -49,6 +49,8 @@ export async function buildApp({
       printable: isPrintable(paper),
       // コマの位置とサイズ（mm）。画面はこれをそのまま使う（計算を二重に持たない）
       cells: isPrintable(paper) ? computeCells(paper) : null,
+      // 綴じ穴を白く抜く円（mm）。穴のない用紙では空
+      holeMasks: computeHoleMasks(paper),
       // 印刷の既定値（用紙の推奨設定から。画面で選び直せる）
       printDefaults: printDefaults(paper),
     })),

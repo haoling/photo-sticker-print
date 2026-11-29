@@ -13,7 +13,6 @@ Immich などのクラウドフォトストレージから写真を選び、エ�
 - [写真の割り付けと印刷](docs/sheet-print.md)
 - [プリンタへの直接送信（IPP）](docs/printing-ipp.md)
 - [テスト印刷の使い方](docs/test-print.md)
-- [バイブルサイズ（6 穴）リフィルに全面印刷する PDF を作るツール](tools/bible-refill-pdf.py)（アプリとは別に動く Python スクリプト）
 - [用紙定義](papers/)（JSON。コマ位置は未測定のものがあり、`verification.status` で区別）
 - [技術スタック](docs/tech-stack.md)
 - [TS7630 の IPP 対応状況](docs/printer-ts7630.md)

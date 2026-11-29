@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   computeCells,
+  computeHoleMasks,
   findPapersDir,
   isPrintable,
   loadPapers,
@@ -47,15 +48,20 @@ const problemsOf = (v: unknown) => {
 };
 
 describe('リポジトリの用紙定義', () => {
-  it('papers/ の定義がすべて検証を通り、3 品番が揃っている', async () => {
+  it('papers/ の定義がすべて検証を通り、4 品番が揃っている', async () => {
     const papers = await loadPapers(repoPapers);
-    expect(papers.map((p) => p.id).sort()).toEqual(['aone-26009', 'aone-29622', 'aone-29662']);
+    expect(papers.map((p) => p.id).sort()).toEqual([
+      'aone-26009',
+      'aone-29622',
+      'aone-29662',
+      'bible-refill-full',
+    ]);
   });
 
-  it('どの定義も 10 コマで、用紙の内側に収まり、重ならない', async () => {
+  it('シール用紙は 10 コマ。どの定義もコマが用紙の内側に収まる', async () => {
     for (const paper of await loadPapers(repoPapers)) {
       const cells = computeCells(paper);
-      expect(cells, paper.id).toHaveLength(10);
+      if (paper.id.startsWith('aone-')) expect(cells, paper.id).toHaveLength(10);
       for (const c of cells) {
         expect(c.xMm).toBeGreaterThanOrEqual(0);
         expect(c.yMm).toBeGreaterThanOrEqual(0);
@@ -70,6 +76,28 @@ describe('リポジトリの用紙定義', () => {
     const cells = computeCells(paper);
     expect(cells[0]).toMatchObject({ xMm: 8.5, yMm: 8, widthMm: 40, heightMm: 24 });
     expect(cells[9]).toMatchObject({ xMm: 51.5, yMm: 116, row: 4, col: 1 });
+  });
+});
+
+describe('バイブルサイズリフィル（全面）', () => {
+  it('用紙全体が 1 コマで、穴が左に 6 個（直径 5.5mm、周り 1mm を白く抜く）', async () => {
+    const paper = (await loadPapers(repoPapers)).find((p) => p.id === 'bible-refill-full')!;
+    expect(paper.sheet).toMatchObject({ widthMm: 95, heightMm: 170 });
+    expect(computeCells(paper)).toEqual([
+      expect.objectContaining({ xMm: 0, yMm: 0, widthMm: 95, heightMm: 170, cornerRadiusMm: 0 }),
+    ]);
+    const holes = computeHoleMasks(paper);
+    expect(holes.map((h) => h.yMm)).toEqual([21.5, 40.5, 59.5, 110.5, 129.5, 148.5]);
+    for (const h of holes) {
+      expect(h).toMatchObject({ xMm: 6.5, radiusMm: 3.75, holeRadiusMm: 2.75 });
+    }
+    // 上下対称（紙を 180° 回すと、穴が右の面になる）
+    expect(holes.map((h) => 170 - h.yMm).reverse()).toEqual(holes.map((h) => h.yMm));
+  });
+
+  it('穴のない用紙では、白く抜く円はない', async () => {
+    const paper = (await loadPapers(repoPapers)).find((p) => p.id === 'aone-29662')!;
+    expect(computeHoleMasks(paper)).toEqual([]);
   });
 });
 
@@ -115,6 +143,19 @@ describe('paperSchema', () => {
     ]);
     expect(problemsOf(withLayout({ cornerRadiusMm: 12 }))).toEqual([
       expect.stringContaining('layout.cornerRadiusMm'),
+    ]);
+  });
+
+  it('用紙からはみ出す穴を弾く', () => {
+    const holes = (xMm: number, yMm: number) => ({
+      holes: { diameterMm: 5, maskMarginMm: 1, centers: [{ xMm, yMm }] },
+    });
+    expect(problemsOf({ ...base, ...holes(5, 20) })).toEqual([]);
+    expect(problemsOf({ ...base, ...holes(2, 20) })).toEqual([
+      expect.stringContaining('holes.centers.0'),
+    ]);
+    expect(problemsOf({ ...base, ...holes(50, 147) })).toEqual([
+      expect.stringContaining('はみ出して'),
     ]);
   });
 

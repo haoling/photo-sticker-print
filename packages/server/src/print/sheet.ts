@@ -1,6 +1,6 @@
 import { PDFDocument } from 'pdf-lib';
 import sharp, { type OverlayOptions } from 'sharp';
-import { computeCells } from '../papers/geometry.js';
+import { computeCells, computeHoleMasks } from '../papers/geometry.js';
 import type { Paper } from '../papers/schema.js';
 import { cropRect, DEFAULT_EDIT, isDefaultEdit, type CellEdit } from './cellEdit.js';
 import { DEFAULT_BLEED_MM, MAX_BLEED_MM } from './printable.js';
@@ -206,7 +206,30 @@ export async function renderSheetPng(
     composites.push({ input: tile, left: left + cropL, top: top + cropT });
   }
 
+  // 綴じ穴とその周りは白く抜く（写真の上に白い円を重ねる）。位置補正は写真と同じだけ効かせる
+  const holes = computeHoleMasks(paper);
+  const svgPage = (body: string) =>
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${widthPx}" height="${heightPx}" viewBox="0 0 ${num(paper.sheet.widthMm)} ${num(paper.sheet.heightMm)}">${body}</svg>`,
+    );
+  if (holes.length > 0 && composites.length > 0) {
+    const circles = holes
+      .map(
+        (h) =>
+          `<circle cx="${num(h.xMm + offsetXMm)}" cy="${num(h.yMm + offsetYMm)}" r="${num(h.radiusMm)}"/>`,
+      )
+      .join('');
+    composites.push({ input: svgPage(`<g fill="#fff">${circles}</g>`), left: 0, top: 0 });
+  }
+
   if (guides) {
+    // 穴そのものの輪郭（実線）。コマの輪郭と同じく、位置補正の分だけずらして描く
+    const holeShapes = holes
+      .map(
+        (h) =>
+          `<circle cx="${num(h.xMm + offsetXMm)}" cy="${num(h.yMm + offsetYMm)}" r="${num(h.holeRadiusMm)}" stroke="#e11d48" stroke-width="0.2"/>`,
+      )
+      .join('');
     const shapes = cells
       .map((c) => {
         const b = bleedRect(c, bleedMm, offsetXMm, offsetYMm);
@@ -233,9 +256,7 @@ export async function renderSheetPng(
       })
       .join('');
     composites.push({
-      input: Buffer.from(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${widthPx}" height="${heightPx}" viewBox="0 0 ${num(paper.sheet.widthMm)} ${num(paper.sheet.heightMm)}"><g fill="none">${shapes}</g></svg>`,
-      ),
+      input: svgPage(`<g fill="none">${shapes}${holeShapes}</g>`),
       left: 0,
       top: 0,
     });

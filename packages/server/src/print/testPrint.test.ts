@@ -44,6 +44,17 @@ describe('buildTestPrintSvg', () => {
     expect(svg).toContain('viewBox="0 0 100 148"');
   });
 
+  it('綴じ穴のある用紙は、穴そのものの輪郭（円）も描く', async () => {
+    const papers = await loadPapers(fileURLToPath(new URL('../../../../papers', import.meta.url)));
+    const bible = papers.find((p) => p.id === 'bible-refill-full')!;
+    const svg = buildTestPrintSvg(bible, { offsetXMm: 1 });
+    expect(svg.match(/<circle /g)).toHaveLength(6);
+    // 半径は穴（2.75mm）から線の太さの半分（0.075mm）を引いたもの。線の外側が穴の縁に一致する
+    expect(svg).toContain('<circle cx="7.5" cy="21.5" r="2.675"/>');
+    expect(svg).toContain('viewBox="0 0 95 170"');
+    expect(buildTestPrintSvg(p26009)).not.toContain('<circle');
+  });
+
   it('位置補正は描く位置に足される', () => {
     const base = buildTestPrintSvg(p26009);
     const moved = buildTestPrintSvg(p26009, { offsetXMm: 1, offsetYMm: -0.5 });

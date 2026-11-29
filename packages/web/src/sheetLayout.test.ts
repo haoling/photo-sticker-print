@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Cell } from './api';
-import { assignInOrder, bleedBox, fillAll, parseBleed } from './sheetLayout';
+import { assignInOrder, bleedBox, fillAll, parseBleed, paperSizeLabel } from './sheetLayout';
 
 const cell = (over: Partial<Cell> = {}): Cell => ({
   index: 0,
@@ -69,5 +69,14 @@ describe('assignInOrder', () => {
 describe('fillAll', () => {
   it('全コマに同じ写真を入れる', () => {
     expect(fillAll('p', 3)).toEqual({ 0: 'p', 1: 'p', 2: 'p' });
+  });
+});
+
+describe('paperSizeLabel', () => {
+  it('はがきは「はがき」、それ以外はユーザー定義の大きさ', () => {
+    expect(paperSizeLabel({ sizeName: 'hagaki', widthMm: 100, heightMm: 148 })).toBe('はがき');
+    expect(paperSizeLabel({ sizeName: 'bible', widthMm: 95, heightMm: 170 })).toBe(
+      'ユーザー定義 95×170mm',
+    );
   });
 });

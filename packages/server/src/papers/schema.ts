@@ -60,6 +60,18 @@ export const paperSchema = z
       .strict()
       .optional(),
     requires: z.object({ borderless: z.boolean().optional() }).strict().optional(),
+    /** 綴じ穴（穴あき済みのリフィルなど）。穴とその周りは、写真を敷いたあとで白く抜く */
+    holes: z
+      .object({
+        /** 穴の直径 */
+        diameterMm: z.number().positive(),
+        /** 穴の周りに、さらに白く抜く幅（片側）。用紙送りの誤差で穴の縁に色が乗らないように */
+        maskMarginMm: z.number().min(0),
+        /** 穴の中心 */
+        centers: z.array(z.object({ xMm: z.number(), yMm: z.number() }).strict()).min(1),
+      })
+      .strict()
+      .optional(),
     verification: z
       .object({
         status: z.enum(['unmeasured', 'measured', 'verified']),
@@ -73,6 +85,21 @@ export const paperSchema = z
     const issue = (path: (string | number)[], message: string) =>
       ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
     const l = p.layout;
+
+    p.holes?.centers.forEach((c, i) => {
+      const r = p.holes!.diameterMm / 2;
+      if (
+        c.xMm - r < 0 ||
+        c.yMm - r < 0 ||
+        c.xMm + r > p.sheet.widthMm ||
+        c.yMm + r > p.sheet.heightMm
+      ) {
+        issue(
+          ['holes', 'centers', i],
+          `穴（中心 ${c.xMm}, ${c.yMm}mm）が用紙の外にはみ出しています`,
+        );
+      }
+    });
 
     if (p.verification.status === 'verified' && !p.verification.verifiedWith) {
       issue(['verification', 'verifiedWith'], 'verified のときは検証したプリンタを書いてください');
