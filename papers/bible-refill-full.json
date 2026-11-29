@@ -1,0 +1,49 @@
+{
+  "$schema": "./schema.json",
+  "id": "bible-refill-full",
+  "name": "バイブルサイズリフィル（全面）",
+  "manufacturer": "汎用",
+  "productCode": "バイブルサイズ 6 穴",
+  "material": {
+    "kind": "plain"
+  },
+  "sheet": {
+    "sizeName": "bible",
+    "widthMm": 95,
+    "heightMm": 170
+  },
+  "layout": {
+    "type": "grid",
+    "columns": 1,
+    "rows": 1,
+    "cellWidthMm": 95,
+    "cellHeightMm": 170,
+    "cornerRadiusMm": 0,
+    "firstCellLeftMm": 0,
+    "firstCellTopMm": 0,
+    "pitchXMm": 95,
+    "pitchYMm": 170
+  },
+  "holes": {
+    "diameterMm": 5.5,
+    "maskMarginMm": 1,
+    "centers": [
+      { "xMm": 6.5, "yMm": 21.5 },
+      { "xMm": 6.5, "yMm": 40.5 },
+      { "xMm": 6.5, "yMm": 59.5 },
+      { "xMm": 6.5, "yMm": 110.5 },
+      { "xMm": 6.5, "yMm": 129.5 },
+      { "xMm": 6.5, "yMm": 148.5 }
+    ]
+  },
+  "recommendedPrint": {
+    "mediaType": "plain",
+    "mediaSource": "rear",
+    "borderless": false,
+    "note": "穴を左にして後トレイに入れる。穴が右に来る面（見開きの左ページ）に刷るときは、写真を 180° 回転する（穴は上下対称なので、紙を回せば同じ位置に来る）。フチなしはできない前提で、周りに 3〜5mm の白いフチが残る"
+  },
+  "verification": {
+    "status": "measured",
+    "source": "用紙 95×170mm。穴は 6 個（3 個ずつ 2 組）、直径 5.5mm、中心は綴じ側の端から 6.5mm、上端から 21.5 / 40.5 / 59.5 / 110.5 / 129.5 / 148.5mm（ピッチ 19mm、組の間 51mm、上下中央）で、実物で照合済み。白く抜くのは穴の周り 1mm まで（直径 7.5mm の円）。コマは用紙全体の 1 コマなので、コマ位置の測定は要らない。実機ではまだ刷っていない"
+  }
+}

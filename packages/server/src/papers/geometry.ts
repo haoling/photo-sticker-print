@@ -42,3 +42,24 @@ export function computeCells(paper: Paper): Cell[] {
   }
   return cells;
 }
+
+export interface HoleMask {
+  xMm: number;
+  yMm: number;
+  /** 白く抜く円の半径（穴の半径 + 周りの幅） */
+  radiusMm: number;
+  /** 穴そのものの半径 */
+  holeRadiusMm: number;
+}
+
+/** 綴じ穴を白く抜く円。穴のない用紙では空 */
+export function computeHoleMasks(paper: Paper): HoleMask[] {
+  const h = paper.holes;
+  if (!h) return [];
+  return h.centers.map((c) => ({
+    xMm: c.xMm,
+    yMm: c.yMm,
+    radiusMm: h.diameterMm / 2 + h.maskMarginMm,
+    holeRadiusMm: h.diameterMm / 2,
+  }));
+}

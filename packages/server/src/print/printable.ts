@@ -26,16 +26,35 @@ export function sheetWarnings(paper: Paper, bleedMm: number, cellIndexes: number
   const outside: number[] = [];
   const unprintable: number[] = [];
 
+  const fullBleed: number[] = [];
+  const EPS = 1e-6;
+  let needsBleed = false; // 用紙の端まで届かない辺があるコマを使っているか（塗り足しが効くか）
+
   for (const c of computeCells(paper)) {
     if (!used.has(c.index)) continue;
-    const l = c.xMm - bleedMm;
-    const t = c.yMm - bleedMm;
-    const r = c.xMm + c.widthMm + bleedMm;
-    const b = c.yMm + c.heightMm + bleedMm;
+    // 用紙の端までのコマ（全面に敷く用紙）は、その辺の塗り足しが用紙の外に出るのが当たり前なので、
+    // その辺は「はみ出す」「印刷できない範囲にかかる」を調べない。代わりに白いフチが残ることを伝える
+    const flush = {
+      left: c.xMm <= EPS,
+      top: c.yMm <= EPS,
+      right: c.xMm + c.widthMm >= widthMm - EPS,
+      bottom: c.yMm + c.heightMm >= heightMm - EPS,
+    };
+    if (flush.left || flush.top || flush.right || flush.bottom) fullBleed.push(c.index + 1);
+    if (!(flush.left && flush.top && flush.right && flush.bottom)) needsBleed = true;
+    const l = flush.left ? m.left : c.xMm - bleedMm;
+    const t = flush.top ? m.top : c.yMm - bleedMm;
+    const r = flush.right ? widthMm - m.right : c.xMm + c.widthMm + bleedMm;
+    const b = flush.bottom ? heightMm - m.bottom : c.yMm + c.heightMm + bleedMm;
     if (l < 0 || t < 0 || r > widthMm || b > heightMm) outside.push(c.index + 1);
     else if (l < m.left || t < m.top || r > widthMm - m.right || b > heightMm - m.bottom) {
       unprintable.push(c.index + 1);
     }
+  }
+  if (fullBleed.length > 0) {
+    warnings.push(
+      `コマ ${fullBleed.join('・')} は用紙の端まであります。フチあり印刷では、用紙の端から約 ${m.left}〜${m.top}mm は白いフチになります。`,
+    );
   }
   if (outside.length > 0) {
     warnings.push(
@@ -47,7 +66,7 @@ export function sheetWarnings(paper: Paper, bleedMm: number, cellIndexes: number
       `コマ ${unprintable.join('・')} は、塗り足しがフチあり印刷で印刷できない範囲（用紙の端から約 ${m.top}mm）にかかります。端が白く抜ける可能性があります。`,
     );
   }
-  if (bleedMm < MIN_RECOMMENDED_BLEED_MM) {
+  if (needsBleed && bleedMm < MIN_RECOMMENDED_BLEED_MM) {
     warnings.push(
       `塗り足しが ${MIN_RECOMMENDED_BLEED_MM}mm 未満です。プリンタの用紙送りの誤差${
         paper.verification.status === 'measured' ? 'や、写真から測った推定値のコマ位置の誤差' : ''

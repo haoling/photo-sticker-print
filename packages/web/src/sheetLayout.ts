@@ -42,3 +42,10 @@ export function assignInOrder<T>(
 export function fillAll<T>(photo: T, cellCount: number): Record<number, T> {
   return Object.fromEntries(Array.from({ length: cellCount }, (_, i) => [i, photo]));
 }
+
+/** プリンタの設定画面で選ぶ用紙サイズの名前。はがき以外はユーザー定義のサイズ */
+export function paperSizeLabel(sheet: { sizeName: string; widthMm: number; heightMm: number }) {
+  return sheet.sizeName === 'hagaki'
+    ? 'はがき'
+    : `ユーザー定義 ${sheet.widthMm}×${sheet.heightMm}mm`;
+}

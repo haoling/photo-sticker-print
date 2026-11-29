@@ -90,6 +90,30 @@
         "borderless": { "type": "boolean", "description": "フチなし印刷が必要か" }
       }
     },
+    "holes": {
+      "type": "object",
+      "required": ["diameterMm", "maskMarginMm", "centers"],
+      "additionalProperties": false,
+      "description": "綴じ穴（穴あき済みのリフィルなど）。穴とその周りは、写真を敷いたあとで白く抜く。",
+      "properties": {
+        "diameterMm": { "type": "number", "description": "穴の直径" },
+        "maskMarginMm": {
+          "type": "number",
+          "description": "穴の周りに、さらに白く抜く幅（片側）。白く抜く円の直径は diameterMm + 2 × maskMarginMm"
+        },
+        "centers": {
+          "type": "array",
+          "minItems": 1,
+          "description": "穴の中心",
+          "items": {
+            "type": "object",
+            "required": ["xMm", "yMm"],
+            "additionalProperties": false,
+            "properties": { "xMm": { "type": "number" }, "yMm": { "type": "number" } }
+          }
+        }
+      }
+    },
     "verification": {
       "type": "object",
       "required": ["status"],

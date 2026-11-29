@@ -1,7 +1,7 @@
 import { crc32 } from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
-import { computeCells, isPrintable } from '../papers/geometry.js';
+import { computeCells, computeHoleMasks, isPrintable } from '../papers/geometry.js';
 import type { Paper } from '../papers/schema.js';
 
 export interface TestPrintOptions {
@@ -70,11 +70,18 @@ export function buildTestPrintSvg(paper: Paper, opts: TestPrintOptions = {}): st
     );
   });
 
+  // 綴じ穴は、穴そのものの輪郭を描く。刷った円が穴と重なれば、位置が合っている
+  const holes = computeHoleMasks(paper).map(
+    (h) =>
+      `<circle cx="${num(h.xMm + offsetXMm)}" cy="${num(h.yMm + offsetYMm)}" ` +
+      `r="${num(Math.max(0, h.holeRadiusMm - lineWidthMm / 2))}"/>`,
+  );
+
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${widthPx}" height="${heightPx}" ` +
     `viewBox="0 0 ${num(widthMm)} ${num(heightMm)}">` +
     `<rect width="${num(widthMm)}" height="${num(heightMm)}" fill="#fff"/>` +
-    `<g fill="none" stroke="${lineColor.toLowerCase()}" stroke-width="${num(lineWidthMm)}">${rects.join('')}</g>` +
+    `<g fill="none" stroke="${lineColor.toLowerCase()}" stroke-width="${num(lineWidthMm)}">${rects.join('')}${holes.join('')}</g>` +
     `</svg>`
   );
 }

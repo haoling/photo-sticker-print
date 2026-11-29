@@ -12,6 +12,16 @@ export interface Cell {
   cornerRadiusMm: number;
 }
 
+/** 綴じ穴を白く抜く円（mm）。サーバーの computeHoleMasks の結果 */
+export interface HoleMask {
+  xMm: number;
+  yMm: number;
+  /** 白く抜く円の半径（穴の半径 + 周りの幅） */
+  radiusMm: number;
+  /** 穴そのものの半径 */
+  holeRadiusMm: number;
+}
+
 /** GET /api/papers が返す用紙定義のうち、画面で使う項目 */
 export interface PaperSummary {
   id: string;
@@ -24,6 +34,8 @@ export interface PaperSummary {
   printable: boolean;
   /** 印刷できない用紙（未測定）は null */
   cells: Cell[] | null;
+  /** 綴じ穴を白く抜く円（mm）。穴のない用紙では空 */
+  holeMasks: HoleMask[];
   /** 印刷の既定値（IPP の用紙の種類・給紙位置・フチあり／なし）。用紙の推奨設定から決まる */
   printDefaults: { mediaType?: string; mediaSource?: string; borderless: boolean };
   /** 推奨する印刷設定（決まっている項目だけ） */

@@ -16,11 +16,13 @@ const DPI = 300;
 const PX_PER_MM = DPI / 25.4;
 let p29622: Paper;
 let p26009: Paper;
+let bible: Paper;
 
 beforeAll(async () => {
   const papers = await loadPapers(fileURLToPath(new URL('../../../../papers', import.meta.url)));
   p29622 = papers.find((p) => p.id === 'aone-29622')!;
   p26009 = papers.find((p) => p.id === 'aone-26009')!;
+  bible = papers.find((p) => p.id === 'bible-refill-full')!;
 });
 
 const solid = (r: number, g: number, b: number, w = 400, h = 300) =>
@@ -203,6 +205,52 @@ const quadrants = (w: number, h: number) => {
 const GREEN = [0, 255, 0];
 const YELLOW = [255, 255, 0];
 
+describe('renderSheetPng の綴じ穴（バイブルサイズリフィル）', () => {
+  it('写真は用紙全体に敷き、穴の周り（半径 3.75mm）だけ白く抜く。穴は左だけ', async () => {
+    const png = await renderSheetPng(bible, [{ cellIndex: 0, image: await solid(255, 0, 0) }], {
+      dpi: DPI,
+    });
+    expect(await sharp(png).metadata()).toMatchObject({
+      width: Math.round((95 / 25.4) * DPI),
+      height: Math.round((170 / 25.4) * DPI),
+    });
+    const at = await pixels(png);
+    for (const y of [21.5, 40.5, 59.5, 110.5, 129.5, 148.5]) {
+      expect(near(at(6.5, y), WHITE), `穴 y=${y}`).toBe(true);
+      expect(near(at(6.5 + 3.5, y), WHITE), `穴の周り y=${y}`).toBe(true);
+      expect(near(at(6.5 + 4.1, y), RED), `穴の外 y=${y}`).toBe(true);
+      expect(near(at(88.5, y), RED), `右側 y=${y}`).toBe(true);
+    }
+    // 帯状には抜かない（穴と穴の間、綴じ側の端も写真）
+    expect(near(at(0.3, 85), RED)).toBe(true);
+    expect(near(at(6.5, 31), RED)).toBe(true);
+    // 四隅まで写真
+    for (const [x, y] of [
+      [0.2, 0.2],
+      [94.8, 0.2],
+      [0.2, 169.8],
+      [94.8, 169.8],
+    ]) {
+      expect(near(at(x!, y!), RED), `${x}, ${y}`).toBe(true);
+    }
+  });
+
+  it('白抜きにも位置補正が効く', async () => {
+    const png = await renderSheetPng(bible, [{ cellIndex: 0, image: await solid(255, 0, 0) }], {
+      offsetXMm: 1,
+      dpi: DPI,
+    });
+    const at = await pixels(png);
+    expect(near(at(6.5 + 1 + 3.5, 21.5), WHITE)).toBe(true);
+    expect(near(at(6.5 - 3.5, 21.5), RED)).toBe(true);
+  });
+
+  it('写真がなければ白紙のまま', async () => {
+    const at = await pixels(await renderSheetPng(bible, [], { dpi: DPI }));
+    expect(near(at(50, 85), WHITE)).toBe(true);
+  });
+});
+
 describe('renderSheetPng の編集パラメータ', () => {
   const render = async (image: Buffer, edit: CellEdit) =>
     pixels(await renderSheetPng(p29622, [{ cellIndex: 0, image, edit }], { bleedMm: 0, dpi: DPI }));
@@ -319,5 +367,14 @@ describe('sheetWarnings', () => {
 
   it('写真を置かないコマは、印刷できない範囲を調べない', () => {
     expect(sheetWarnings(p29622, 3, [4, 5])).toEqual([]); // 真ん中の段は 3mm でも収まる
+  });
+
+  it('用紙の端までのコマは、はみ出しや塗り足しの警告の代わりに、白いフチが残ることだけを伝える', () => {
+    for (const bleed of [0, 1, 3]) {
+      const w = sheetWarnings(bible, bleed, [0]);
+      expect(w, `塗り足し ${bleed}mm`).toHaveLength(1);
+      expect(w[0]).toContain('白いフチ');
+    }
+    expect(sheetWarnings(bible, 1, [])).toEqual([]);
   });
 });
