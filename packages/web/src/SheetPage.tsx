@@ -22,6 +22,15 @@ import {
   paperSizeLabel,
   parseBleed,
 } from './sheetLayout';
+import {
+  emptyPage,
+  filledCells,
+  newPageId,
+  pagesInScope,
+  removePage,
+  type PageScope,
+  type SheetPage as WorkPage,
+} from './sheetPages';
 import { loadBleed, loadState, saveBleed } from './storage';
 import { loadWork, saveWork } from './workState';
 
@@ -67,6 +76,16 @@ const release = (slot: Slot) => {
 
 const pct = (v: number, total: number) => `${(v / total) * 100}%`;
 
+type Slots = Record<number, Slot>;
+type Page = WorkPage<Slot>;
+
+/** 最終確認の画像（ページごと）。key は、作ったときの設定と写真 */
+interface Preview {
+  url: string;
+  warnings: string[];
+  key: string;
+}
+
 /**
  * 写真を、塗り足しを含む範囲に敷く。サーバーが印刷画像を作る計算（cropRect）と同じ計算で置くので、
  * 画面のプレビューと印刷結果がずれない。
@@ -104,6 +123,11 @@ function SlotPhoto({
   );
 }
 
+/** 出力のときに返った警告で、最終確認の警告を新しくする（解像度の警告など） */
+function updateWarnings(cur: Record<string, Preview>, id: string, warnings: string[]) {
+  return cur[id] ? { ...cur, [id]: { ...cur[id], warnings } } : cur;
+}
+
 function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -120,18 +144,28 @@ export function SheetPage() {
   const [bleedText, setBleedText] = useState(String(loadBleed() ?? DEFAULT_BLEED_MM));
   // リロードしても、フォトストレージの写真と編集は残す（手元のファイルは残せない）
   const [saved] = useState(loadWork);
-  const [slots, setSlots] = useState<Record<number, Slot>>(() =>
-    Object.fromEntries(
-      Object.entries(saved.slots).map(([i, s]) => [
-        i,
-        { ...photoSlot({ id: s.photoId, name: s.name }), edit: s.edit },
-      ]),
-    ),
+  const [pages, setPages] = useState<Page[]>(() =>
+    saved.pages.map((slots) => ({
+      id: newPageId(),
+      slots: Object.fromEntries(
+        Object.entries(slots).map(([i, s]) => [
+          i,
+          { ...photoSlot({ id: s.photoId, name: s.name }), edit: s.edit },
+        ]),
+      ),
+    })),
   );
-  const [preview, setPreview] = useState<{ url: string; warnings: string[]; key: string } | null>(
+  /** 表示中のページ（0 始まり） */
+  const [current, setCurrent] = useState(saved.current);
+  const page = pages[current] ?? pages[0]!;
+  const slots = page.slots;
+  /** 印刷・ダウンロードする範囲 */
+  const [scope, setScope] = useState<PageScope>('current');
+  /** ページの id → 最終確認の画像 */
+  const [previews, setPreviews] = useState<Record<string, Preview>>({});
+  const [busy, setBusy] = useState<{ format: SheetFormat; done: number; total: number } | null>(
     null,
   );
-  const [busy, setBusy] = useState<SheetFormat | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
   const bulkInput = useRef<HTMLInputElement>(null);
@@ -143,15 +177,25 @@ export function SheetPage() {
   const drag = useRef<{ x: number; y: number } | null>(null);
 
   // 画面を閉じるとき、作った一時 URL を解放する
-  const latest = useRef({ slots, preview });
-  latest.current = { slots, preview };
+  const latest = useRef({ pages, previews });
+  latest.current = { pages, previews };
   useEffect(
     () => () => {
-      Object.values(latest.current.slots).forEach(release);
-      if (latest.current.preview) URL.revokeObjectURL(latest.current.preview.url);
+      latest.current.pages.forEach((p) => Object.values(p.slots).forEach(release));
+      Object.values(latest.current.previews).forEach((p) => URL.revokeObjectURL(p.url));
     },
     [],
   );
+
+  /** 表示中のページの写真を変える（ページの id で選ぶので、途中でページが動いても取り違えない） */
+  const setSlots = (update: Slots | ((cur: Slots) => Slots)) => {
+    const id = page.id;
+    setPages((ps) =>
+      ps.map((p) =>
+        p.id === id ? { ...p, slots: typeof update === 'function' ? update(p.slots) : update } : p,
+      ),
+    );
+  };
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -169,37 +213,44 @@ export function SheetPage() {
     return () => ctrl.abort();
   }, []);
 
-  // 写真の大きさを読む（プレビューの切り抜きに使う）。読めたら、同じ写真のコマすべてに入れる
+  // 写真の大きさを読む（プレビューの切り抜きに使う）。読めたら、同じ写真のコマすべて（全ページ）に入れる
   useEffect(() => {
     const pending = new Set(
-      Object.values(slots)
+      pages
+        .flatMap((p) => Object.values(p.slots))
         .filter((s) => !s.size)
         .map((s) => s.url),
     );
     for (const url of pending) {
       void loadSize(url).then((size) => {
         if (!size) return;
-        setSlots((cur) =>
-          Object.fromEntries(
-            Object.entries(cur).map(([i, s]) => [i, s.url === url ? { ...s, size } : s]),
-          ),
+        setPages((ps) =>
+          ps.map((p) => ({
+            ...p,
+            slots: Object.fromEntries(
+              Object.entries(p.slots).map(([i, s]) => [i, s.url === url ? { ...s, size } : s]),
+            ),
+          })),
         );
       });
     }
-  }, [slots]);
+  }, [pages]);
 
   // 作業中のシートを保存する
   useEffect(() => {
     if (!papers) return; // 用紙を読むまでは、保存済みの用紙を消さない
     saveWork({
       paperId,
-      slots: Object.fromEntries(
-        Object.entries(slots)
-          .filter(([, s]) => s.photoId)
-          .map(([i, s]) => [i, { photoId: s.photoId!, name: s.name, edit: s.edit }]),
+      pages: pages.map((p) =>
+        Object.fromEntries(
+          Object.entries(p.slots)
+            .filter(([, s]) => s.photoId)
+            .map(([i, s]) => [i, { photoId: s.photoId!, name: s.name, edit: s.edit }]),
+        ),
       ),
+      current,
     });
-  }, [papers, paperId, slots]);
+  }, [papers, paperId, pages, current]);
 
   const paper = papers?.find((p) => p.id === paperId) ?? null;
   const cells = paper?.cells ?? [];
@@ -209,23 +260,38 @@ export function SheetPage() {
     () => (paperId ? loadState().offsets[paperId] : undefined) ?? { x: 0, y: 0 },
     [paperId],
   );
-  const photos = Object.entries(slots)
-    .map(([i, s]) => [Number(i), s.file ?? s.photoId!] as [number, File | string])
-    .filter(([i]) => i < cells.length)
-    .sort((a, b) => a[0] - b[0]);
+  /** ページの写真と編集（サーバーに送る形）と、最終確認の画像が今の設定と写真で作ったものかを見分ける印 */
+  const pageRequest = (index: number) => {
+    const p = pages[index]!;
+    const photos = filledCells(p.slots, cells.length).map(
+      (i) => [i, p.slots[i]!.file ?? p.slots[i]!.photoId!] as [number, File | string],
+    );
+    const edits = Object.fromEntries(photos.map(([i]) => [i, p.slots[i]!.edit]));
+    const key = JSON.stringify({
+      paperId,
+      bleed,
+      offset,
+      photos: photos.map(([i, f]) =>
+        typeof f === 'string' ? [i, f, edits[i]] : [i, f.name, f.size, f.lastModified, edits[i]],
+      ),
+    });
+    return { id: p.id, request: { page: index, photos, edits }, key };
+  };
+  const photos = pageRequest(current).request.photos;
 
-  // 最終確認の画像が、今の設定と写真で作ったものかを見分けるための印
-  const edits = Object.fromEntries(photos.map(([i]) => [i, slots[i]!.edit]));
-  const key = JSON.stringify({
-    paperId,
-    bleed,
-    offset,
-    photos: photos.map(([i, f]) =>
-      typeof f === 'string' ? [i, f, edits[i]] : [i, f.name, f.size, f.lastModified, edits[i]],
-    ),
+  // 印刷・ダウンロードするページ（写真のあるページだけ）。ページが 1 つなら、いつも表示中のページ
+  const effectiveScope: PageScope = pages.length > 1 ? scope : 'current';
+  const targets = pagesInScope(pages, current, effectiveScope, cells.length).map(pageRequest);
+  const isFresh = (t: { id: string; key: string }) => previews[t.id]?.key === t.key;
+  const fresh = targets.length > 0 && targets.every(isFresh);
+  const ready = !!paper && bleed !== null && targets.length > 0;
+  const sheetRequest = (list: typeof targets) => ({
+    paperId: paper!.id,
+    bleedMm: bleed!,
+    offsetX: offset.x,
+    offsetY: offset.y,
+    pages: list.map((t) => t.request),
   });
-  const fresh = preview?.key === key;
-  const ready = !!paper && bleed !== null && photos.length > 0;
 
   const addSlots = (entries: Slot[]) => {
     if (entries.length === 0) return;
@@ -247,11 +313,13 @@ export function SheetPage() {
     if (target !== undefined && entries.length > 0) setSlot(target, entries.shift()!);
     addSlots(entries);
   };
-  // 写真リストに、どの写真がいくつのコマに入っているかを出す
+  // 写真リストに、どの写真がいくつのコマ（全ページ）に入っているかを出す
   const placed = new Map<string, number>();
-  for (const [i, s] of Object.entries(slots)) {
-    if (s.photoId && Number(i) < cells.length)
-      placed.set(s.photoId, (placed.get(s.photoId) ?? 0) + 1);
+  for (const p of pages) {
+    for (const [i, s] of Object.entries(p.slots)) {
+      if (s.photoId && Number(i) < cells.length)
+        placed.set(s.photoId, (placed.get(s.photoId) ?? 0) + 1);
+    }
   }
   const full = photos.length >= cells.length;
   const clearSlot = (index: number) =>
@@ -261,9 +329,46 @@ export function SheetPage() {
       delete rest[index];
       return rest;
     });
-  const clearAll = () => {
+  /** ページの最終確認の画像を捨てる（ページを消したとき） */
+  const dropPreview = (id: string) =>
+    setPreviews((cur) => {
+      const old = cur[id];
+      if (!old) return cur;
+      URL.revokeObjectURL(old.url);
+      const rest = { ...cur };
+      delete rest[id];
+      return rest;
+    });
+  const switchPage = (index: number) => {
+    setCurrent(index);
+    select(null);
+  };
+  const addPage = () => {
+    setPages((ps) => [...ps, emptyPage<Slot>()]);
+    switchPage(pages.length);
+  };
+  /** 表示中のページの写真を、すべて外す */
+  const clearPage = () => {
     Object.values(slots).forEach(release);
     setSlots({});
+    select(null);
+  };
+  /** 表示中のページを消す（最後の 1 ページは消せない） */
+  const deletePage = () => {
+    if (pages.length <= 1) return;
+    const count = photos.length;
+    if (
+      count > 0 &&
+      !window.confirm(
+        `ページ ${current + 1} を削除します。このページの写真 ${count} 枚も外れます。よろしいですか？`,
+      )
+    )
+      return;
+    Object.values(slots).forEach(release);
+    dropPreview(page.id);
+    const next = removePage(pages, current, current);
+    setPages(next.pages);
+    switchPage(next.current);
   };
   const fillWithFirst = () => {
     const first = slots[photos[0]?.[0] ?? -1];
@@ -300,25 +405,45 @@ export function SheetPage() {
     setSlots(fillAll(src, cells.length));
   };
 
+  /** 最終確認の画像を、範囲のページのうち古くなったものだけ作り直す（どれも新しければ全部） */
+  const makePreviews = async () => {
+    const outdated = targets.filter((t) => !isFresh(t));
+    const stale = outdated.length > 0 ? outdated : targets;
+    for (const [n, t] of stale.entries()) {
+      setBusy({ format: 'preview', done: n, total: stale.length });
+      const { blob, warnings } = await renderSheet('preview', sheetRequest([t]));
+      const url = URL.createObjectURL(blob);
+      setPreviews((cur) => {
+        const old = cur[t.id];
+        if (old) URL.revokeObjectURL(old.url);
+        return { ...cur, [t.id]: { url, warnings, key: t.key } };
+      });
+    }
+  };
+
+  const pageSuffix = (index: number) => (pages.length > 1 ? `-p${index + 1}` : '');
+
   const run = async (format: SheetFormat) => {
     if (!paper || bleed === null) return;
-    setBusy(format);
+    setBusy({ format, done: 0, total: 1 });
     setActionError(null);
     try {
-      const { blob, warnings } = await renderSheet(format, {
-        paperId: paper.id,
-        bleedMm: bleed,
-        offsetX: offset.x,
-        offsetY: offset.y,
-        photos,
-        edits,
-      });
       if (format === 'preview') {
-        if (preview) URL.revokeObjectURL(preview.url);
-        setPreview({ url: URL.createObjectURL(blob), warnings, key });
+        await makePreviews();
+      } else if (format === 'pdf') {
+        // PDF は、範囲のページを 1 つのファイルにまとめる
+        const { blob, warnings } = await renderSheet('pdf', sheetRequest(targets));
+        const only = targets.length === 1 ? targets[0]! : null;
+        download(blob, `${paper.id}-sheet${only ? pageSuffix(only.request.page) : ''}.pdf`);
+        if (only) setPreviews((cur) => updateWarnings(cur, only.id, warnings));
       } else {
-        download(blob, `${paper.id}-sheet.${format}`);
-        setPreview((p) => (p ? { ...p, warnings } : p));
+        // PNG は 1 ページずつのファイル
+        for (const [n, t] of targets.entries()) {
+          setBusy({ format, done: n, total: targets.length });
+          const { blob, warnings } = await renderSheet('png', sheetRequest([t]));
+          download(blob, `${paper.id}-sheet${pageSuffix(t.request.page)}.png`);
+          setPreviews((cur) => updateWarnings(cur, t.id, warnings));
+        }
       }
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
@@ -326,6 +451,10 @@ export function SheetPage() {
       setBusy(null);
     }
   };
+  const busyLabel = (format: SheetFormat) =>
+    busy?.format === format
+      ? `作成中…${busy.total > 1 ? `（${busy.done + 1}/${busy.total}）` : ''}`
+      : null;
 
   if (error) return <p role="alert">エラー: {error}</p>;
   if (!papers) return <p>読み込み中…</p>;
@@ -408,11 +537,9 @@ export function SheetPage() {
             <button type="button" disabled={photos.length === 0} onClick={fillWithFirst}>
               1 枚目の写真で全部埋める
             </button>
-            <button type="button" disabled={photos.length === 0} onClick={clearAll}>
-              すべてクリア
-            </button>
           </div>
           <p className="note">
+            {pages.length > 1 ? `ページ ${current + 1}: ` : ''}
             {photos.length} / {cells.length}{' '}
             コマ。写真リストの写真を押すと空いたコマに入ります。手元のファイルも使えます。コマを押すと、そのコマに手元のファイルを選べます。
           </p>
@@ -438,6 +565,32 @@ export function SheetPage() {
           </p>
         )}
 
+        {pages.length > 1 && (
+          <fieldset className="offsets">
+            <legend>印刷・ダウンロードするページ</legend>
+            <label className="radio">
+              <input
+                type="radio"
+                name="page-scope"
+                checked={scope === 'current'}
+                onChange={() => setScope('current')}
+              />
+              表示中のページだけ（ページ {current + 1}）
+            </label>
+            <label className="radio">
+              <input
+                type="radio"
+                name="page-scope"
+                checked={scope === 'all'}
+                onChange={() => setScope('all')}
+              />
+              全ページ一括（写真のある {pagesInScope(pages, current, 'all', cells.length).length}{' '}
+              ページ）
+            </label>
+            <p className="note">写真のないページは刷りません。</p>
+          </fieldset>
+        )}
+
         <div className="actions">
           <button
             type="button"
@@ -445,7 +598,8 @@ export function SheetPage() {
             disabled={!ready || busy !== null}
             onClick={() => run('preview')}
           >
-            {busy === 'preview' ? '作成中…' : '最終確認の画像を作る'}
+            {busyLabel('preview') ??
+              (targets.length > 1 ? '最終確認の画像を作る（全ページ）' : '最終確認の画像を作る')}
           </button>
           <button
             type="button"
@@ -453,7 +607,10 @@ export function SheetPage() {
             disabled={!ready || !fresh || busy !== null}
             onClick={() => run('pdf')}
           >
-            {busy === 'pdf' ? '作成中…' : 'PDF をダウンロード'}
+            {busyLabel('pdf') ??
+              (targets.length > 1
+                ? `PDF をダウンロード（${targets.length} ページ）`
+                : 'PDF をダウンロード')}
           </button>
           <button
             type="button"
@@ -461,12 +618,17 @@ export function SheetPage() {
             disabled={!ready || !fresh || busy !== null}
             onClick={() => run('png')}
           >
-            {busy === 'png' ? '作成中…' : 'PNG をダウンロード'}
+            {busyLabel('png') ??
+              (targets.length > 1
+                ? `PNG をダウンロード（${targets.length} 枚）`
+                : 'PNG をダウンロード')}
           </button>
         </div>
         <p className="note">
           PDF と PNG
           は、今の設定で「最終確認の画像」を作ってから押せます（用紙を無駄にしないため）。
+          {targets.length > 1 &&
+            '全ページのときは、写真のあるページすべての最終確認の画像が要ります。'}
         </p>
         {actionError && (
           <p role="alert" className="invalid">
@@ -476,27 +638,17 @@ export function SheetPage() {
 
         <PrintPanel
           paper={paper}
+          pageCount={targets.length}
           blockedReason={
             !ready
-              ? '写真を割り付けてください'
+              ? effectiveScope === 'current' && pages.length > 1
+                ? 'このページに写真を割り付けてください'
+                : '写真を割り付けてください'
               : !fresh
                 ? '先に「最終確認の画像を作る」で、今の設定と写真を確認してください'
                 : null
           }
-          send={(printer, options) =>
-            printSheet(
-              {
-                paperId: paper!.id,
-                bleedMm: bleed!,
-                offsetX: offset.x,
-                offsetY: offset.y,
-                photos,
-                edits,
-              },
-              printer,
-              options,
-            )
-          }
+          send={(printer, options) => printSheet(sheetRequest(targets), printer, options)}
         />
 
         <details className="howto">
@@ -513,6 +665,38 @@ export function SheetPage() {
       </section>
 
       <section className="tp-preview" aria-label="割り付け">
+        <div className="page-bar">
+          <div className="tabs small" role="tablist" aria-label="ページ">
+            {pages.map((p, i) => {
+              const n = filledCells(p.slots, cells.length).length;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === current}
+                  aria-label={`ページ ${i + 1}（写真 ${n} 枚）`}
+                  onClick={() => switchPage(i)}
+                >
+                  {i + 1}
+                  <small className="page-count">{n}</small>
+                </button>
+              );
+            })}
+          </div>
+          <div className="presets">
+            <button type="button" disabled={!paper} onClick={addPage}>
+              ＋ ページを追加
+            </button>
+            <button type="button" disabled={Object.keys(slots).length === 0} onClick={clearPage}>
+              このページをクリア
+            </button>
+            <button type="button" disabled={pages.length <= 1} onClick={deletePage}>
+              このページを削除
+            </button>
+          </div>
+        </div>
+
         {paper && paper.cells && bleed !== null ? (
           <>
             <div
@@ -666,29 +850,48 @@ export function SheetPage() {
           <p>印刷できる用紙がありません（コマ位置が未測定）。</p>
         )}
 
-        {preview && (
+        {targets.some((t) => previews[t.id]) && (
           <div className="final" aria-label="最終確認">
-            <h3>
-              最終確認（サーバーが作った画像）
-              {!fresh && (
-                <span className="stale">設定か写真が変わりました。作り直してください</span>
-              )}
-            </h3>
-            <img src={preview.url} alt="印刷する内容の確認画像" className={fresh ? '' : 'dim'} />
+            {targets.map((t) => {
+              const pv = previews[t.id];
+              const ok = isFresh(t);
+              return (
+                <div key={t.id} className="final-page">
+                  <h3>
+                    最終確認（サーバーが作った画像）
+                    {pages.length > 1 && `: ページ ${t.request.page + 1}`}
+                    {pv && !ok && (
+                      <span className="stale">設定か写真が変わりました。作り直してください</span>
+                    )}
+                  </h3>
+                  {pv ? (
+                    <>
+                      <img
+                        src={pv.url}
+                        alt={`ページ ${t.request.page + 1} の印刷する内容の確認画像`}
+                        className={ok ? '' : 'dim'}
+                      />
+                      {pv.warnings.length > 0 ? (
+                        <ul role="status" className="warnings">
+                          {pv.warnings.map((w) => (
+                            <li key={w}>{w}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p role="status" className="ok">
+                          警告はありません。
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="note">まだ作っていません。</p>
+                  )}
+                </div>
+              );
+            })}
             <p className="note legend">
               赤: コマの輪郭、青の点線: 塗り足しの範囲（印刷には含まれません）
             </p>
-            {preview.warnings.length > 0 ? (
-              <ul role="status" className="warnings">
-                {preview.warnings.map((w) => (
-                  <li key={w}>{w}</li>
-                ))}
-              </ul>
-            ) : (
-              <p role="status" className="ok">
-                警告はありません。
-              </p>
-            )}
           </div>
         )}
       </section>

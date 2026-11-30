@@ -26,13 +26,15 @@ const sourceLabel = (v?: string) =>
 
 interface Props {
   paper: PaperSummary | null;
+  /** 送るページの数（写真のあるページ）。既定は 1 */
+  pageCount?: number;
   /** 送れない理由。null なら送れる */
   blockedReason: string | null;
   send: (printer: PrinterTargetInput, options: PrintOptionsInput) => Promise<SendResult>;
 }
 
 /** プリンタに IPP で直接送る。接続先の入力・接続確認・印刷の設定・送信・ジョブの状態表示。 */
-export function PrintPanel({ paper, blockedReason, send }: Props) {
+export function PrintPanel({ paper, pageCount = 1, blockedReason, send }: Props) {
   const [state, setState] = useState(loadPrinterState);
   // 保存済みの値を読んだ直後の最新を、更新のたびに保存する
   const stateRef = useRef(state);
@@ -248,7 +250,11 @@ export function PrintPanel({ paper, blockedReason, send }: Props) {
           disabled={!!blocked || sending}
           onClick={doSend}
         >
-          {sending ? '送信中…' : 'プリンタに送る'}
+          {sending
+            ? '送信中…'
+            : pageCount > 1
+              ? `プリンタに送る（${pageCount} ページ）`
+              : 'プリンタに送る'}
         </button>
       </div>
       {blocked && <p className="note">{blocked}</p>}
@@ -267,7 +273,9 @@ export function PrintPanel({ paper, blockedReason, send }: Props) {
             </ul>
           )}
           <p className="note">
-            送信しました（{sent.result.job.raster.widthPx}×{sent.result.job.raster.heightPx}px）。
+            送信しました（
+            {sent.result.job.raster.pages > 1 ? `${sent.result.job.raster.pages} ページ、` : ''}
+            {sent.result.job.raster.widthPx}×{sent.result.job.raster.heightPx}px）。
           </p>
           <JobStatusView target={sent.printer} jobId={sent.result.job.jobId} />
         </>

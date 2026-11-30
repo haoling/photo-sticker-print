@@ -309,6 +309,9 @@ input:focus-visible {
 .final {
   margin-top: 16px;
 }
+.final-page + .final-page {
+  margin-top: 20px;
+}
 .final h3 {
   margin: 0 0 8px;
   font-size: 0.95rem;
@@ -652,4 +655,34 @@ button:disabled,
 button[aria-pressed='true'] {
   border-color: var(--accent);
   outline: 2px solid var(--accent);
+}
+
+/* ページの切り替え（シートの上） */
+.page-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.page-bar .tabs {
+  flex-wrap: wrap;
+  margin-top: 0;
+}
+.page-bar .tabs button {
+  min-width: 2.6em;
+}
+.page-count {
+  margin-left: 0.35em;
+  padding: 0 0.4em;
+  border-radius: 999px;
+  background: var(--line);
+  font-size: 0.7rem;
+  font-weight: 400;
+}
+label.radio {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
 }

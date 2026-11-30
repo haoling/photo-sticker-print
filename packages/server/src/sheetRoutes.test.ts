@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
@@ -130,6 +131,82 @@ describe('POST /api/sheet/render', () => {
     const res = await post([field('paperId', 'aone-29622'), file(2, Buffer.from('not an image'))]);
     expect(res.statusCode).toBe(422);
     expect(res.json<{ error: string }>().error).toContain('コマ 3');
+  });
+});
+
+describe('POST /api/sheet/render（複数ページ）', () => {
+  const pageFile = (page: number, cell: number, data: Buffer = photo): Part => ({
+    name: `p${page}-cell-${cell}`,
+    filename: `p${page}-${cell}.jpg`,
+    data,
+  });
+
+  it('pdf: 写真のあるページだけを、ページの順に 1 ページずつ入れる', async () => {
+    const res = await post(
+      [field('paperId', 'aone-29622'), pageFile(2, 0), pageFile(0, 1), pageFile(0, 3)],
+      'format=pdf',
+    );
+    expect(res.statusCode).toBe(200);
+    const doc = await PDFDocument.load(res.rawPayload);
+    expect(doc.getPageCount()).toBe(2); // ページ 2（1 番目）は写真がないので入らない
+    expect(doc.getPage(1).getSize().width).toBeCloseTo((100 * 72) / 25.4, 1);
+  });
+
+  it('ページつきの名前でも 1 ページなら preview / png を作れる。複数ページの preview / png は 400', async () => {
+    const one = await post([field('paperId', 'aone-29622'), pageFile(3, 0)]);
+    expect(one.statusCode).toBe(200);
+    for (const format of ['preview', 'png']) {
+      const res = await post(
+        [field('paperId', 'aone-29622'), pageFile(0, 0), pageFile(1, 0)],
+        `format=${format}`,
+      );
+      expect(res.statusCode, format).toBe(400);
+    }
+  });
+
+  it('編集はページごと。別のページの同じコマは重複にならない', async () => {
+    const ok = await post(
+      [
+        field('paperId', 'aone-29622'),
+        pageFile(0, 0),
+        pageFile(1, 0),
+        field('p1-edit-0', JSON.stringify({ zoom: 2 })),
+      ],
+      'format=pdf',
+    );
+    expect(ok.statusCode).toBe(200);
+    const noPhoto = await post([
+      field('paperId', 'aone-29622'),
+      pageFile(0, 0),
+      field('p1-edit-0', JSON.stringify({ zoom: 2 })),
+    ]);
+    expect(noPhoto.statusCode).toBe(400);
+    expect(noPhoto.json<{ error: string }>().error).toContain('ページ 2 のコマ 1');
+  });
+
+  it('警告と、写真が読めないときのエラーで、ページの番号も伝える', async () => {
+    const warn = await post(
+      [field('paperId', 'aone-29622'), field('bleedMm', '3'), pageFile(0, 0), pageFile(1, 9)],
+      'format=pdf',
+    );
+    expect(warningsOf(warn)[0]).toContain('コマ 1・10 は'); // 塗り足しの警告はコマの位置で決まるので、ページをまたいでまとめる
+    const bad = await post(
+      [field('paperId', 'aone-29622'), pageFile(0, 0), pageFile(1, 2, Buffer.from('x'))],
+      'format=pdf',
+    );
+    expect(bad.statusCode).toBe(422);
+    expect(bad.json<{ error: string }>().error).toContain('ページ 2 のコマ 3');
+  });
+
+  it('ページの上限を超える・同じページの同じコマが重複するときは 400', async () => {
+    expect((await post([field('paperId', 'aone-29622'), pageFile(30, 0)])).statusCode).toBe(400);
+    expect(
+      (await post([field('paperId', 'aone-29622'), pageFile(1, 0), pageFile(1, 0)])).statusCode,
+    ).toBe(400);
+    // p0-cell-0 と cell-0 は同じコマ
+    expect((await post([field('paperId', 'aone-29622'), pageFile(0, 0), file(0)])).statusCode).toBe(
+      400,
+    );
   });
 });
 

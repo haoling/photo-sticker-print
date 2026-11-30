@@ -26,13 +26,18 @@ export interface SheetOptions {
   guides?: boolean;
 }
 
-/** 写真を読めなかったとき。どのコマの写真かを持つ。 */
+/** 写真を読めなかったとき。どのコマ（複数ページのときは、どのページ）の写真かを持つ。 */
 export class SheetImageError extends Error {
   constructor(
     public readonly cellIndex: number,
     cause: unknown,
+    /** ページの番号（0 始まり）。1 ページだけのときは無い */
+    public readonly page?: number,
   ) {
-    super(`コマ ${cellIndex + 1} の写真を読めませんでした: ${(cause as Error).message}`);
+    super(
+      `${page === undefined ? '' : `ページ ${page + 1} の`}コマ ${cellIndex + 1} の写真を読めませんでした: ${(cause as Error).message}`,
+      { cause },
+    );
     this.name = 'SheetImageError';
   }
 }
@@ -276,20 +281,34 @@ export async function renderSheetPng(
   return withPngDensity(flat, dpi);
 }
 
+/** PDF に埋め込む、1 ページぶんの JPEG（高品質）。PNG は pdf-lib での読み込みが遅く、メモリも食うため。 */
+export async function renderSheetJpeg(
+  paper: Paper,
+  images: SheetCellImage[],
+  opts: SheetOptions = {},
+): Promise<Buffer> {
+  const png = await renderSheetPng(paper, images, { ...opts, guides: false });
+  return sharp(png).jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toBuffer();
+}
+
+/** ページごとの JPEG（用紙ぴったり）を、用紙と同じ大きさのページに 1 枚ずつ敷いた PDF にする */
+export async function sheetPdfFromJpegs(paper: Paper, jpegs: Buffer[]): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const ptPerMm = 72 / 25.4;
+  for (const jpeg of jpegs) {
+    const page = doc.addPage([paper.sheet.widthMm * ptPerMm, paper.sheet.heightMm * ptPerMm]);
+    const embedded = await doc.embedJpg(jpeg);
+    page.drawImage(embedded, { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() });
+  }
+  doc.setTitle(`${paper.id} 写真シート`);
+  return doc.save();
+}
+
 /** 用紙と同じ大きさ（1 ページ）の PDF。「実際のサイズ（100%）」で印刷すること。 */
 export async function renderSheetPdf(
   paper: Paper,
   images: SheetCellImage[],
   opts: SheetOptions = {},
 ): Promise<Uint8Array> {
-  // PDF に埋め込むのは JPEG（高品質）。PNG は pdf-lib での読み込みが遅く、メモリも食うため。
-  const png = await renderSheetPng(paper, images, { ...opts, guides: false });
-  const jpeg = await sharp(png).jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toBuffer();
-  const doc = await PDFDocument.create();
-  const ptPerMm = 72 / 25.4;
-  const page = doc.addPage([paper.sheet.widthMm * ptPerMm, paper.sheet.heightMm * ptPerMm]);
-  const embedded = await doc.embedJpg(jpeg);
-  page.drawImage(embedded, { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() });
-  doc.setTitle(`${paper.id} 写真シート`);
-  return doc.save();
+  return sheetPdfFromJpegs(paper, [await renderSheetJpeg(paper, images, opts)]);
 }
