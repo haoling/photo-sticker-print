@@ -15,13 +15,15 @@ import type { PrintImageLoader } from './photos/index.js';
 import {
   DEFAULT_LINE_COLOR,
   printDefaults,
+  pwgPageFromPng,
   renderSheetPng,
   renderTestPrintPng,
   SheetImageError,
+  sendPagesToPrinter,
   sendPageToPrinter,
   type SendOptions,
 } from './print/index.js';
-import { FormError, readSheetForm } from './sheetRoutes.js';
+import { FormError, readSheetForm, renderEachPage } from './sheetRoutes.js';
 
 const emptyToUndefined = (v: unknown) => (v === '' || v === null ? undefined : v);
 const token = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, '英数字と . _ - だけ、64 文字までです');
@@ -129,22 +131,34 @@ export async function registerPrintRoutes(
       const form = await readSheetForm(req, papers, loader);
       const options = printerOptionsSchema.safeParse(form.fields);
       if (!options.success) throw new FormError(400, zodMessage(options.error));
-      if (form.images.length === 0) throw new FormError(400, '写真が 1 枚もありません');
+      if (form.pages.every((p) => p.images.length === 0)) {
+        throw new FormError(400, '写真が 1 枚もありません');
+      }
       const target = targetOf(options.data);
+      const sendOptions = sendOptionsOf(form.paper, options.data);
 
-      const png = await renderSheetPng(form.paper, form.images, {
-        bleedMm: form.bleedMm,
-        offsetXMm: form.offsetX,
-        offsetYMm: form.offsetY,
-        dpi: 600,
-        guides: false,
-      });
-      const job = await sendPageToPrinter(
+      // ページごとに描いて、すぐ PWG Raster のページにする（写真のないページは readSheetForm が除いている）
+      const pages = await renderEachPage(form, async (images) =>
+        pwgPageFromPng(
+          form.paper,
+          await renderSheetPng(form.paper, images, {
+            bleedMm: form.bleedMm,
+            offsetXMm: form.offsetX,
+            offsetYMm: form.offsetY,
+            dpi: 600,
+            guides: false,
+          }),
+          sendOptions,
+        ),
+      );
+      const job = await sendPagesToPrinter(
         target,
         form.paper,
-        png,
-        sendOptionsOf(form.paper, options.data),
-        `${form.paper.id} 写真シール`,
+        pages,
+        sendOptions,
+        pages.length > 1
+          ? `${form.paper.id} 写真シール（${pages.length} ページ）`
+          : `${form.paper.id} 写真シール`,
       );
       return { target, warnings: form.warnings, job };
     } catch (e) {

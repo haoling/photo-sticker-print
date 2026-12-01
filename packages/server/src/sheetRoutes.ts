@@ -11,14 +11,23 @@ import {
   DEFAULT_EDIT,
   DEFAULT_BLEED_MM,
   MAX_BLEED_MM,
-  renderSheetPdf,
+  renderSheetJpeg,
   renderSheetPng,
+  sheetPdfFromJpegs,
   SheetImageError,
   sheetWarnings,
   type SheetCellImage,
 } from './print/index.js';
 
 const MAX_PHOTO_BYTES = 40 * 1024 * 1024;
+/** 1 回に送れるページ数の上限 */
+export const MAX_PAGES = 30;
+
+/**
+ * 写真・編集のフィールド名。`cell-<コマ>` / `photo-<コマ>` / `edit-<コマ>` は 1 ページ目、
+ * `p<ページ>-cell-<コマ>` などはそのページ（どちらも 0 始まり）。
+ */
+const PHOTO_FIELD = /^(?:p(\d+)-)?(cell|photo|edit)-(\d+)$/;
 
 const fieldsSchema = z.object({
   paperId: z.string().min(1),
@@ -39,12 +48,25 @@ export class FormError extends Error {
   }
 }
 
+/** 1 ページぶんの写真 */
+export interface SheetPage {
+  /** ページの番号（0 始まり。画面のページ番号のまま） */
+  page: number;
+  images: SheetCellImage[];
+}
+
 export interface SheetForm {
   paper: Paper;
   bleedMm: number;
   offsetX: number;
   offsetY: number;
-  images: SheetCellImage[];
+  /**
+   * 写真のあるページ（ページの番号の順）。写真のないページは含めない（白紙を刷らないため）。
+   * 写真が 1 枚もないときは、空の 1 ページ目だけ
+   */
+  pages: SheetPage[];
+  /** メッセージでページの番号も言うか（ページつきのフィールドで送られたとき） */
+  multiPage: boolean;
   /** multipart の、写真以外のフィールド（印刷の設定など。呼び出し側が検証する） */
   fields: Record<string, string>;
   warnings: string[];
@@ -63,16 +85,22 @@ export async function readSheetForm(
   if (!req.isMultipart()) throw new FormError(400, 'multipart/form-data で送ってください');
 
   const fields: Record<string, string> = {};
-  const images: SheetCellImage[] = [];
+  const images: PagedImage[] = [];
+  let paged = false; // ページつきの名前（p<ページ>-cell-<コマ>）のファイルがあったか
   for await (const part of req.parts()) {
     if (part.type === 'file') {
-      const m = /^cell-(\d+)$/.exec(part.fieldname);
-      if (!m) {
+      const m = PHOTO_FIELD.exec(part.fieldname);
+      if (!m || m[2] !== 'cell') {
         part.file.resume();
-        throw new FormError(400, `写真のフィールド名は cell-<番号> です: ${part.fieldname}`);
+        throw new FormError(
+          400,
+          `写真のフィールド名は cell-<番号>（または p<ページ>-cell-<番号>）です: ${part.fieldname}`,
+        );
       }
+      if (m[1] !== undefined) paged = true;
       const image = await part.toBuffer(); // 上限を超えると例外（413）になる
-      if (image.length > 0) images.push({ cellIndex: Number(m[1]), image });
+      if (image.length > 0)
+        images.push({ page: Number(m[1] ?? 0), cellIndex: Number(m[3]), image });
     } else if (typeof part.value === 'string') {
       fields[part.fieldname] = part.value;
     }
@@ -92,13 +120,21 @@ export async function readSheetForm(
     throw new FormError(409, `${paper.id}: コマ位置が未測定のため、印刷データは作れません`);
   }
   const cellCount = paper.layout.columns * paper.layout.rows;
+  const multiPage =
+    paged || Object.keys(fields).some((name) => PHOTO_FIELD.exec(name)?.[1] !== undefined);
+  const where = (i: { page: number; cellIndex: number }) =>
+    multiPage ? `ページ ${i.page + 1} のコマ ${i.cellIndex + 1}` : `コマ ${i.cellIndex + 1}`;
   // フォトストレージの写真（photo-<コマ番号> に id）。画像は、編集パラメータを読んだあとで取りに行く
-  const stored: { image: SheetCellImage; id: string }[] = [];
+  const stored: { image: PagedImage; id: string }[] = [];
   for (const [name, id] of Object.entries(fields)) {
-    const m = /^photo-(\d+)$/.exec(name);
-    if (!m) continue;
+    const m = PHOTO_FIELD.exec(name);
+    if (!m || m[2] !== 'photo') continue;
     if (!PHOTO_ID.test(id)) throw new FormError(400, `${name} の id が正しくありません`);
-    const image: SheetCellImage = { cellIndex: Number(m[1]), image: Buffer.alloc(0) };
+    const image: PagedImage = {
+      page: Number(m[1] ?? 0),
+      cellIndex: Number(m[3]),
+      image: Buffer.alloc(0),
+    };
     images.push(image);
     stored.push({ image, id });
   }
@@ -107,21 +143,22 @@ export async function readSheetForm(
   }
   const bad = images.find((i) => i.cellIndex >= cellCount);
   if (bad) {
-    throw new FormError(
-      400,
-      `コマ ${bad.cellIndex + 1} はこの用紙にありません（全 ${cellCount} コマ）`,
-    );
+    throw new FormError(400, `${where(bad)} はこの用紙にありません（全 ${cellCount} コマ）`);
   }
-  if (new Set(images.map((i) => i.cellIndex)).size !== images.length) {
+  const badPage = images.find((i) => i.page >= MAX_PAGES);
+  if (badPage) {
+    throw new FormError(400, `ページは ${MAX_PAGES} ページまでです（ページ ${badPage.page + 1}）`);
+  }
+  if (new Set(images.map((i) => `${i.page}-${i.cellIndex}`)).size !== images.length) {
     throw new FormError(400, '同じコマに複数の写真が指定されています');
   }
   // コマごとの編集パラメータ（edit-<コマ番号> に JSON）。写真のあるコマにだけ付けられる
   for (const [name, text] of Object.entries(fields)) {
-    const m = /^edit-(\d+)$/.exec(name);
-    if (!m) continue;
-    const image = images.find((i) => i.cellIndex === Number(m[1]));
-    if (!image)
-      throw new FormError(400, `コマ ${Number(m[1]) + 1} には写真がないので、編集は指定できません`);
+    const m = PHOTO_FIELD.exec(name);
+    if (!m || m[2] !== 'edit') continue;
+    const at = { page: Number(m[1] ?? 0), cellIndex: Number(m[3]) };
+    const image = images.find((i) => i.page === at.page && i.cellIndex === at.cellIndex);
+    if (!image) throw new FormError(400, `${where(at)} には写真がないので、編集は指定できません`);
     let json: unknown;
     try {
       json = JSON.parse(text);
@@ -137,15 +174,12 @@ export async function readSheetForm(
     }
     image.edit = edit.data;
   }
-  const warnings = sheetWarnings(
-    paper,
-    bleedMm,
-    images.map((i) => i.cellIndex),
-  );
+  // 塗り足しの警告は、コマの位置だけで決まる（どのページでも同じ）ので、使うコマをまとめて調べる
+  const warnings = sheetWarnings(paper, bleedMm, [...new Set(images.map((i) => i.cellIndex))]);
 
   // フォトストレージの写真を取る（プレビュー画像。解像度が足りなければ元のファイル）
   const cells = computeCells(paper);
-  const lowRes: { cell: number; dpi: number }[] = [];
+  const lowRes: { order: number; label: string; dpi: number }[] = [];
   let next = 0;
   const worker = async () => {
     while (next < stored.length) {
@@ -159,13 +193,17 @@ export async function readSheetForm(
         );
         image.image = got.image;
         if (got.dpi < MIN_PRINT_DPI) {
-          lowRes.push({ cell: image.cellIndex + 1, dpi: Math.round(got.dpi) });
+          lowRes.push({
+            order: image.page * cellCount + image.cellIndex,
+            label: where(image),
+            dpi: Math.round(got.dpi),
+          });
         }
       } catch (e) {
         if (e instanceof PhotoStorageError) {
-          throw new FormError(e.status, `コマ ${image.cellIndex + 1}: ${e.message}`);
+          throw new FormError(e.status, `${where(image)}: ${e.message}`);
         }
-        throw new SheetImageError(image.cellIndex, e);
+        throw new SheetImageError(image.cellIndex, e, multiPage ? image.page : undefined);
       }
     }
   };
@@ -173,14 +211,45 @@ export async function readSheetForm(
   if (lowRes.length > 0) {
     warnings.push(
       `${lowRes
-        .sort((a, b) => a.cell - b.cell)
-        .map((l) => `コマ ${l.cell}（約 ${l.dpi}dpi）`)
+        .sort((a, b) => a.order - b.order)
+        .map((l) => `${l.label}（約 ${l.dpi}dpi）`)
         .join(
           '・',
         )} の写真は、解像度が低めです（${MIN_PRINT_DPI}dpi 以上を勧めます）。ぼやけて見えるかもしれません。`,
     );
   }
-  return { paper, bleedMm, offsetX, offsetY, images, fields, warnings };
+  const pageNumbers = [...new Set(images.map((i) => i.page))].sort((a, b) => a - b);
+  const pages: SheetPage[] = (pageNumbers.length > 0 ? pageNumbers : [0]).map((page) => ({
+    page,
+    images: images
+      .filter((i) => i.page === page)
+      .map(({ cellIndex, image, edit }) => ({ cellIndex, image, edit })),
+  }));
+  return { paper, bleedMm, offsetX, offsetY, pages, multiPage, fields, warnings };
+}
+
+type PagedImage = SheetCellImage & { page: number };
+
+/**
+ * ページごとに描く。写真が読めないときは、どのページのコマかを伝える
+ * （SheetImageError にページの番号を付け直す）。
+ */
+export async function renderEachPage<T>(
+  form: SheetForm,
+  render: (images: SheetCellImage[]) => Promise<T>,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (const p of form.pages) {
+    try {
+      out.push(await render(p.images));
+    } catch (e) {
+      if (e instanceof SheetImageError && form.multiPage && e.page === undefined) {
+        throw new SheetImageError(e.cellIndex, e.cause, p.page);
+      }
+      throw e;
+    }
+  }
+  return out;
 }
 
 /**
@@ -192,7 +261,10 @@ export async function registerSheetRoutes(
   papers: Paper[],
   loader?: PrintImageLoader,
 ) {
-  await app.register(multipart, { limits: { fileSize: MAX_PHOTO_BYTES, files: 64, fields: 96 } });
+  // 1 ページ最大 10 コマ前後 × MAX_PAGES。写真と編集のフィールドが、コマの数だけ要る
+  await app.register(multipart, {
+    limits: { fileSize: MAX_PHOTO_BYTES, files: 512, fields: 1024 },
+  });
 
   app.post<{ Querystring: { format?: string } }>('/api/sheet/render', async (req, reply) => {
     const format = formatSchema.safeParse(req.query.format);
@@ -205,12 +277,21 @@ export async function registerSheetRoutes(
 
       const opts = { bleedMm: form.bleedMm, offsetXMm: form.offsetX, offsetYMm: form.offsetY };
       if (format.data === 'pdf') {
-        const pdf = await renderSheetPdf(form.paper, form.images, { ...opts, dpi: 600 });
+        const jpegs = await renderEachPage(form, (images) =>
+          renderSheetJpeg(form.paper, images, { ...opts, dpi: 600 }),
+        );
+        const pdf = await sheetPdfFromJpegs(form.paper, jpegs);
         return reply.type('application/pdf').send(Buffer.from(pdf));
+      }
+      if (form.pages.length > 1) {
+        throw new FormError(
+          400,
+          `${format.data} は 1 ページずつ作ります（PDF は複数ページを 1 つにできます）`,
+        );
       }
       const png = await renderSheetPng(
         form.paper,
-        form.images,
+        form.pages[0]!.images,
         format.data === 'preview'
           ? { ...opts, dpi: 150, guides: true }
           : { ...opts, dpi: 600, guides: false },

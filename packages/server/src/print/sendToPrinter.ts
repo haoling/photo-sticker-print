@@ -1,7 +1,8 @@
 import sharp from 'sharp';
 import {
   buildJobAttributes,
-  encodePwgRaster,
+  encodePwgPage,
+  encodePwgRasterPages,
   printJob,
   type PrinterTarget,
   type SubmittedJob,
@@ -19,23 +20,20 @@ export interface SendOptions {
 }
 
 export interface SentJob extends SubmittedJob {
-  raster: { widthPx: number; heightPx: number; bytes: number };
+  raster: { widthPx: number; heightPx: number; bytes: number; pages: number };
 }
 
 const DPI = 600; // TS7630 は 600dpi のみ対応
 
 /**
- * 用紙ぴったり（600dpi）のページ画像（PNG）を PWG Raster にして、IPP の Print-Job で送る。
- * 画像の大きさは用紙そのもの（はがきなら 2362 × 3496）。プリンタが用紙全体をどう解釈するかは
- * 実機で確認が要る（docs/printer-ts7630.md の「試し刷りで確認すること」）。
+ * 用紙ぴったり（600dpi）のページ画像（PNG）を、PWG Raster の 1 ページぶんにする。
+ * 画素のままだと 1 ページ 25MB ほどあるので、ページごとにすぐ圧縮して、複数ページでもメモリを食わないようにする。
  */
-export async function sendPageToPrinter(
-  target: PrinterTarget,
+export async function pwgPageFromPng(
   paper: Paper,
   png: Buffer,
-  options: SendOptions,
-  jobName: string,
-): Promise<SentJob> {
+  options: Pick<SendOptions, 'mediaType' | 'quality' | 'copies'>,
+): Promise<Buffer> {
   const { widthPx, heightPx } = pageSizePx(paper, DPI);
   const { data, info } = await sharp(png)
     .removeAlpha()
@@ -48,19 +46,35 @@ export async function sendPageToPrinter(
     );
   }
   const ptPerMm = 72 / 25.4;
-  const raster = encodePwgRaster([
-    {
-      rgb: data,
-      width: widthPx,
-      height: heightPx,
-      dpi: DPI,
-      pageWidthPt: paper.sheet.widthMm * ptPerMm,
-      pageHeightPt: paper.sheet.heightMm * ptPerMm,
-      mediaType: options.mediaType,
-      quality: options.quality,
-      copies: options.copies,
-    },
-  ]);
+  return encodePwgPage({
+    rgb: data,
+    width: widthPx,
+    height: heightPx,
+    dpi: DPI,
+    pageWidthPt: paper.sheet.widthMm * ptPerMm,
+    pageHeightPt: paper.sheet.heightMm * ptPerMm,
+    mediaType: options.mediaType,
+    quality: options.quality,
+    copies: options.copies,
+  });
+}
+
+/**
+ * pwgPageFromPng で作ったページを、1 つの文書（PWG Raster）にまとめて IPP の Print-Job で送る。
+ * 複数ページでも 1 つのジョブになり、プリンタはページの順に刷る。
+ * 画像の大きさは用紙そのもの（はがきなら 2362 × 3496）。プリンタが用紙全体をどう解釈するかは
+ * 実機で確認が要る（docs/printer-ts7630.md の「試し刷りで確認すること」）。
+ */
+export async function sendPagesToPrinter(
+  target: PrinterTarget,
+  paper: Paper,
+  pages: Buffer[],
+  options: SendOptions,
+  jobName: string,
+): Promise<SentJob> {
+  if (pages.length === 0) throw new RangeError('送るページがありません');
+  const { widthPx, heightPx } = pageSizePx(paper, DPI);
+  const raster = encodePwgRasterPages(pages);
   const job = await printJob(target, {
     jobName,
     documentFormat: 'image/pwg-raster',
@@ -72,5 +86,22 @@ export async function sendPageToPrinter(
       dpi: DPI,
     }),
   });
-  return { ...job, raster: { widthPx, heightPx, bytes: raster.length } };
+  return { ...job, raster: { widthPx, heightPx, bytes: raster.length, pages: pages.length } };
+}
+
+/** 用紙ぴったり（600dpi）のページ画像（PNG）1 枚を、PWG Raster にして送る */
+export async function sendPageToPrinter(
+  target: PrinterTarget,
+  paper: Paper,
+  png: Buffer,
+  options: SendOptions,
+  jobName: string,
+): Promise<SentJob> {
+  return sendPagesToPrinter(
+    target,
+    paper,
+    [await pwgPageFromPng(paper, png, options)],
+    options,
+    jobName,
+  );
 }

@@ -12,15 +12,35 @@ describe('parseWork', () => {
   it('保存した内容をそのまま読める', () => {
     const w = {
       paperId: 'aone-26009',
-      slots: {
-        0: {
-          photoId: 'a',
-          name: 'a.jpg',
-          edit: { ...DEFAULT_EDIT, zoom: 2, rotation: 90 as const },
+      pages: [
+        {
+          0: {
+            photoId: 'a',
+            name: 'a.jpg',
+            edit: { ...DEFAULT_EDIT, zoom: 2, rotation: 90 as const },
+          },
         },
-      },
+        {},
+        { 3: { photoId: 'b', name: 'b.jpg', edit: DEFAULT_EDIT } },
+      ],
+      current: 2,
     };
     expect(parseWork(JSON.stringify(w))).toEqual(w);
+  });
+
+  it('ページのなかったころの形式（slots）は、1 ページとして読む', () => {
+    const old = { paperId: 'aone-26009', slots: { 1: { photoId: 'a', name: 'a.jpg' } } };
+    expect(parseWork(JSON.stringify(old))).toEqual({
+      paperId: 'aone-26009',
+      pages: [{ 1: { photoId: 'a', name: 'a.jpg', edit: DEFAULT_EDIT } }],
+      current: 0,
+    });
+  });
+
+  it('ページが空なら 1 ページにし、表示中のページの番号はページの範囲に収める', () => {
+    expect(parseWork(JSON.stringify({ pages: [], current: 3 }))).toEqual(EMPTY_WORK);
+    expect(parseWork(JSON.stringify({ pages: [{}, {}], current: 9 })).current).toBe(1);
+    expect(parseWork(JSON.stringify({ pages: [{}, {}], current: -1 })).current).toBe(0);
   });
 
   it('壊れたコマだけ捨て、範囲外の編集は既定値に戻す', () => {
@@ -35,7 +55,8 @@ describe('parseWork', () => {
     });
     expect(parseWork(raw)).toEqual({
       paperId: null,
-      slots: { 2: { photoId: 'c', name: '', edit: DEFAULT_EDIT } },
+      pages: [{ 2: { photoId: 'c', name: '', edit: DEFAULT_EDIT } }],
+      current: 0,
     });
   });
 });

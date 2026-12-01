@@ -106,15 +106,23 @@ export const photoPreviewUrl = (id: string) => `/api/photos/${encodeURIComponent
 
 export type SheetFormat = 'preview' | 'png' | 'pdf';
 
+/** 1 ページぶんの写真 */
+export interface SheetPageRequest {
+  /** ページの番号（0 始まり）。サーバーのエラーメッセージや警告で使われる */
+  page: number;
+  /** コマの番号（0 始まり）と、そのコマに入れる写真（ファイルか、フォトストレージの写真の id） */
+  photos: [cellIndex: number, source: File | string][];
+  /** コマごとの編集（拡大・位置・回転・左右反転）。既定のコマは省略できる */
+  edits?: Record<number, CellEdit>;
+}
+
 export interface SheetRequest {
   paperId: string;
   bleedMm: number;
   offsetX: number;
   offsetY: number;
-  /** コマの番号（0 始まり）と、そのコマに入れる写真（ファイルか、フォトストレージの写真の id） */
-  photos: [cellIndex: number, source: File | string][];
-  /** コマごとの編集（拡大・位置・回転・左右反転）。既定のコマは省略できる */
-  edits?: Record<number, CellEdit>;
+  /** ページ（ページの番号の順）。preview と png は 1 ページだけ */
+  pages: SheetPageRequest[];
 }
 
 async function readError(res: Response): Promise<Error> {
@@ -133,11 +141,17 @@ function sheetForm(req: SheetRequest): FormData {
   form.set('bleedMm', String(req.bleedMm));
   form.set('offsetX', String(req.offsetX));
   form.set('offsetY', String(req.offsetY));
-  for (const [cellIndex, source] of req.photos) {
-    if (typeof source === 'string') form.set(`photo-${cellIndex}`, source);
-    else form.set(`cell-${cellIndex}`, source, source.name);
-    const edit = req.edits?.[cellIndex];
-    if (edit && !isDefaultEdit(edit)) form.set(`edit-${cellIndex}`, JSON.stringify(edit));
+  // 1 ページ目だけなら、ページのなかったころと同じ名前（cell-<コマ>）。それ以外は p<ページ>-cell-<コマ>
+  const single = req.pages.length === 1 && req.pages[0]!.page === 0;
+  for (const p of req.pages) {
+    const prefix = single ? '' : `p${p.page}-`;
+    for (const [cellIndex, source] of p.photos) {
+      if (typeof source === 'string') form.set(`${prefix}photo-${cellIndex}`, source);
+      else form.set(`${prefix}cell-${cellIndex}`, source, source.name);
+      const edit = p.edits?.[cellIndex];
+      if (edit && !isDefaultEdit(edit))
+        form.set(`${prefix}edit-${cellIndex}`, JSON.stringify(edit));
+    }
   }
   return form;
 }
@@ -200,7 +214,7 @@ export interface PrintOptionsInput {
 
 export interface SentJob {
   jobId: number;
-  raster: { widthPx: number; heightPx: number; bytes: number };
+  raster: { widthPx: number; heightPx: number; bytes: number; pages: number };
 }
 
 export interface SendResult {

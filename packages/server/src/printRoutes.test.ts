@@ -237,6 +237,39 @@ describe('POST /api/print/sheet', () => {
     expect(mock.documents).toHaveLength(0);
   });
 
+  it('複数ページを、1 つのジョブ（ページの順の PWG Raster）で送る。写真のないページは送らない', async () => {
+    const blue = await sharp({
+      create: { width: 600, height: 400, channels: 3, background: '#0000ff' },
+    })
+      .jpeg({ quality: 100 })
+      .toBuffer();
+    const res = await postSheet([
+      field('paperId', 'aone-29622'),
+      ...printerParts(),
+      { name: 'p0-cell-0', filename: 'a.jpg', data: photo },
+      { name: 'p2-cell-0', filename: 'b.jpg', data: blue },
+    ]);
+    expect(res.statusCode).toBe(200);
+    expect(res.json<{ job: { raster: { pages: number } } }>().job.raster.pages).toBe(2);
+    expect(mock.documents).toHaveLength(1);
+    const pages = decodePwgRaster(mock.documents[0]!);
+    expect(pages).toHaveLength(2);
+    const center = (i: number) => {
+      const p = pages[i]!;
+      const px = 600 / 25.4;
+      const k =
+        Math.round((7.5 + 11) * px) * p.header.bytesPerLine + Math.round((13 + 15) * px) * 3;
+      return [p.rgb[k]!, p.rgb[k + 1]!, p.rgb[k + 2]!];
+    };
+    expect(center(0)[0]).toBeGreaterThan(240); // 1 ページ目は赤
+    expect(center(1)[2]).toBeGreaterThan(240); // 2 ページ目は青
+    const job = findAttributes(
+      mock.requests.find((r) => r.status === IPP_OPERATION.PrintJob)!,
+      IPP_GROUP.operation,
+    );
+    expect(job['job-name']).toEqual(['aone-29622 写真シール（2 ページ）']);
+  });
+
   function printerParts(): Part[] {
     return [field('printerHost', mock.host), field('printerPort', String(mock.port))];
   }

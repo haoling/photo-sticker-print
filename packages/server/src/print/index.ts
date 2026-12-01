@@ -9,8 +9,10 @@ export {
 } from './testPrint.js';
 export {
   bleedRect,
+  renderSheetJpeg,
   renderSheetPdf,
   renderSheetPng,
+  sheetPdfFromJpegs,
   SheetImageError,
   type SheetCellImage,
   type SheetOptions,
@@ -22,7 +24,13 @@ export {
   sheetWarnings,
 } from './printable.js';
 export { printDefaults, type PrintDefaults } from './printDefaults.js';
-export { sendPageToPrinter, type SendOptions, type SentJob } from './sendToPrinter.js';
+export {
+  pwgPageFromPng,
+  sendPagesToPrinter,
+  sendPageToPrinter,
+  type SendOptions,
+  type SentJob,
+} from './sendToPrinter.js';
 export {
   cellEditSchema,
   cropRect,

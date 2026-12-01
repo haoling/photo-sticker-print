@@ -162,11 +162,18 @@ function compressPage(p: PwgPage): Buffer {
   return Buffer.from(out);
 }
 
+/** 1 ページぶん（ヘッダ + 圧縮した画素）。encodePwgRasterPages で、同期ワードのあとに並べる */
+export function encodePwgPage(p: PwgPage): Buffer {
+  return Buffer.concat([writeHeader(p), compressPage(p)]);
+}
+
+/** encodePwgPage で作ったページを並べて、PWG Raster の文書にする */
+export function encodePwgRasterPages(pages: Buffer[]): Buffer {
+  return Buffer.concat([Buffer.from(PWG_SYNC_WORD, 'latin1'), ...pages]);
+}
+
 export function encodePwgRaster(pages: PwgPage[]): Buffer {
-  return Buffer.concat([
-    Buffer.from(PWG_SYNC_WORD, 'latin1'),
-    ...pages.flatMap((p) => [writeHeader(p), compressPage(p)]),
-  ]);
+  return encodePwgRasterPages(pages.map(encodePwgPage));
 }
 
 // ---------- デコード（テストと診断用） ----------
