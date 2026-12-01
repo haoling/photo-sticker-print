@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   isDefaultEdit,
   MAX_ZOOM,
@@ -18,7 +19,13 @@ interface Props {
   edit: CellEdit;
   /** 埋まっているコマの番号（入れ替え先の候補に使う） */
   filled: number[];
+  /** 表示中のページ（0 始まり） */
+  page: number;
+  /** ページごとの、埋まっているコマの番号（移す先の候補に使う） */
+  pageFilled: number[][];
   onChange: (edit: CellEdit) => void;
+  /** 別のページのコマへ移す。toPage が null なら、新しいページを足してそこへ移す */
+  onMove: (toPage: number | null, cell: number) => void;
   onSwap: (other: number) => void;
   onFillAll: () => void;
   onReplaceFile: () => void;
@@ -33,14 +40,27 @@ export function CellEditor({
   name,
   edit,
   filled,
+  page,
+  pageFilled,
   onChange,
+  onMove,
   onSwap,
   onFillAll,
   onReplaceFile,
   onClear,
   onClose,
 }: Props) {
-  const swapTargets = Array.from({ length: cellCount }, (_, i) => i).filter((i) => i !== index);
+  const allCells = Array.from({ length: cellCount }, (_, i) => i);
+  const swapTargets = allCells.filter((i) => i !== index);
+  const otherPages = pageFilled.map((_, i) => i).filter((i) => i !== page);
+  // 移す先のページ（'new' は新しいページ）。次のページ、なければ前のページ、1 ページだけなら新しいページ
+  const [movePage, setMovePage] = useState<number | 'new'>(
+    otherPages.find((i) => i > page) ?? otherPages.at(-1) ?? 'new',
+  );
+  const destFilled = movePage === 'new' ? [] : (pageFilled[movePage] ?? []);
+  const firstEmpty = allCells.find((i) => !destFilled.includes(i)) ?? 0;
+  const [moveCell, setMoveCell] = useState<number | null>(null);
+  const cell = moveCell ?? firstEmpty;
   return (
     <section className="cell-editor" aria-label={`コマ ${index + 1} の編集`}>
       <div className="editor-head">
@@ -110,6 +130,45 @@ export function CellEditor({
             ))}
           </select>
         </label>
+        <label className="field inline">
+          <span>移す先のページ</span>
+          <select
+            value={String(movePage)}
+            aria-label="写真を移す先のページ"
+            onChange={(e) => {
+              setMovePage(e.target.value === 'new' ? 'new' : Number(e.target.value));
+              setMoveCell(null);
+            }}
+          >
+            {otherPages.map((i) => (
+              <option key={i} value={i}>
+                ページ {i + 1}（写真 {pageFilled[i]!.filter((c) => c < cellCount).length} 枚）
+              </option>
+            ))}
+            <option value="new">新しいページ</option>
+          </select>
+        </label>
+        <label className="field inline">
+          <span>移す先のコマ</span>
+          <select
+            value={cell}
+            aria-label="写真を移す先のコマ"
+            onChange={(e) => setMoveCell(Number(e.target.value))}
+          >
+            {allCells.map((i) => (
+              <option key={i} value={i}>
+                コマ {i + 1}
+                {destFilled.includes(i) ? '（入れ替え）' : '（空）'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="presets">
+          <button type="button" onClick={() => onMove(movePage === 'new' ? null : movePage, cell)}>
+            {movePage === 'new' ? '新しいページ' : `ページ ${movePage + 1} `}のコマ {cell + 1}{' '}
+            へ移す
+          </button>
+        </div>
         <div className="presets">
           <button type="button" onClick={onFillAll}>
             この写真で全部埋める

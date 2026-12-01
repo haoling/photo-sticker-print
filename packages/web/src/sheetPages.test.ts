@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { emptyPage, filledCells, pagesInScope, removePage, type SheetPage } from './sheetPages';
+import {
+  emptyPage,
+  filledCells,
+  firstEmptyCell,
+  movePhoto,
+  pagesInScope,
+  removePage,
+  type SheetPage,
+} from './sheetPages';
 
 const page = (slots: Record<number, string>, id = Math.random().toString()): SheetPage<string> => ({
   id,
@@ -49,5 +57,42 @@ describe('pagesInScope', () => {
 
   it('新しいページの id は毎回違う', () => {
     expect(emptyPage().id).not.toBe(emptyPage().id);
+  });
+});
+
+describe('firstEmptyCell', () => {
+  it('用紙にあるコマのうち、いちばん小さい空きを返す。なければ null', () => {
+    expect(firstEmptyCell({ 0: 'a', 2: 'b' }, 4)).toBe(1);
+    expect(firstEmptyCell({ 0: 'a', 1: 'b' }, 2)).toBeNull();
+  });
+});
+
+describe('movePhoto', () => {
+  const pages = () => [page({ 0: 'a', 1: 'b' }, 'p1'), page({ 0: 'c' }, 'p2'), page({}, 'p3')];
+
+  it('別のページの空いたコマへ移す（元のコマは空く）', () => {
+    const r = movePhoto(pages(), { page: 0, cell: 1 }, { page: 1, cell: 3 });
+    expect(r[0]!.slots).toEqual({ 0: 'a' });
+    expect(r[1]!.slots).toEqual({ 0: 'c', 3: 'b' });
+    expect(r.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
+  });
+
+  it('移す先に写真があれば入れ替える', () => {
+    const r = movePhoto(pages(), { page: 0, cell: 0 }, { page: 1, cell: 0 });
+    expect(r[0]!.slots).toEqual({ 0: 'c', 1: 'b' });
+    expect(r[1]!.slots).toEqual({ 0: 'a' });
+  });
+
+  it('関係ないページと、元の配列は変えない', () => {
+    const before = pages();
+    const r = movePhoto(before, { page: 0, cell: 1 }, { page: 1, cell: 3 });
+    expect(r[2]).toBe(before[2]);
+    expect(before[0]!.slots).toEqual({ 0: 'a', 1: 'b' });
+  });
+
+  it('元が空、または同じコマなら何もしない', () => {
+    const before = pages();
+    expect(movePhoto(before, { page: 2, cell: 0 }, { page: 0, cell: 5 })).toBe(before);
+    expect(movePhoto(before, { page: 0, cell: 0 }, { page: 0, cell: 0 })).toBe(before);
   });
 });
