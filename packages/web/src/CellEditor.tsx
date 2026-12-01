@@ -165,7 +165,8 @@ export function CellEditor({
         </label>
         <div className="presets">
           <button type="button" onClick={() => onMove(movePage === 'new' ? null : movePage, cell)}>
-            {movePage === 'new' ? '新しいページ' : `ページ ${movePage + 1} `}のコマ {cell + 1} へ移す
+            {movePage === 'new' ? '新しいページ' : `ページ ${movePage + 1} `}のコマ {cell + 1}{' '}
+            へ移す
           </button>
         </div>
         <div className="presets">
