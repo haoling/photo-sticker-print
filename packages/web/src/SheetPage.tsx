@@ -25,6 +25,7 @@ import {
 import {
   emptyPage,
   filledCells,
+  movePhoto,
   newPageId,
   pagesInScope,
   removePage,
@@ -396,6 +397,20 @@ export function SheetPage() {
       return next;
     });
     setSelected(b);
+  };
+  /**
+   * 表示中のページのコマの写真（と編集）を、別のページのコマへ移す（先に写真があれば入れ替える）。
+   * toPage が null なら、新しいページを末尾に足してそこへ移す。表示は今のページのまま。
+   */
+  const moveToPage = (index: number, toPage: number | null, cell: number) => {
+    const id = page.id;
+    setPages((ps) => {
+      const from = ps.findIndex((p) => p.id === id);
+      if (from < 0) return ps;
+      const list = toPage === null ? [...ps, emptyPage<Slot>()] : ps;
+      return movePhoto(list, { page: from, cell: index }, { page: toPage ?? ps.length, cell });
+    });
+    select(null);
   };
   /** 選んだコマの写真（と編集）で、全コマを埋める */
   const fillWith = (index: number) => {
@@ -925,12 +940,16 @@ export function SheetPage() {
         <div className="side-pane" hidden={side !== 'edit'}>
           {selected !== null && slots[selected] ? (
             <CellEditor
+              key={`${page.id}-${selected}`}
               index={selected}
               cellCount={cells.length}
               name={slots[selected]!.name}
               edit={slots[selected]!.edit}
               filled={Object.keys(slots).map(Number)}
+              page={current}
+              pageFilled={pages.map((p) => Object.keys(p.slots).map(Number))}
               onChange={(edit) => updateEdit(selected, edit)}
+              onMove={(toPage, cell) => moveToPage(selected, toPage, cell)}
               onSwap={(other) => swapCells(selected, other)}
               onFillAll={() => fillWith(selected)}
               onReplaceFile={() => {

@@ -53,3 +53,33 @@ export function pagesInScope<T>(
     return !!p && filledCells(p.slots, cellCount).length > 0;
   });
 }
+
+/** ページの中のコマの位置 */
+export interface CellRef {
+  /** ページの番号（0 始まり） */
+  page: number;
+  /** コマの番号（0 始まり） */
+  cell: number;
+}
+
+/** ページの空いているコマ（cellCount 未満）のうち、いちばん小さい番号。空きがなければ null */
+export function firstEmptyCell<T>(slots: Record<number, T>, cellCount: number): number | null {
+  for (let i = 0; i < cellCount; i++) if (!(i in slots)) return i;
+  return null;
+}
+
+/**
+ * from のコマの写真（と編集）を、to のコマへ移す（ページをまたいでもよい）。
+ * to に写真があれば、それを from へ移して入れ替える。from が空なら何もしない。
+ */
+export function movePhoto<T>(pages: SheetPage<T>[], from: CellRef, to: CellRef): SheetPage<T>[] {
+  const src = pages[from.page]?.slots[from.cell];
+  if (src === undefined || !pages[to.page]) return pages;
+  if (from.page === to.page && from.cell === to.cell) return pages;
+  const dst = pages[to.page]!.slots[to.cell];
+  const next = pages.map((p) => ({ ...p, slots: { ...p.slots } }));
+  next[to.page]!.slots[to.cell] = src;
+  if (dst === undefined) delete next[from.page]!.slots[from.cell];
+  else next[from.page]!.slots[from.cell] = dst;
+  return next.map((p, i) => (i === from.page || i === to.page ? p : pages[i]!));
+}
